@@ -59,6 +59,10 @@ public static class WebGLBuilder
         PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Gzip;
         PlayerSettings.WebGL.decompressionFallback = true;   // GitHub Pages serves .gz without Content-Encoding
         PlayerSettings.WebGL.dataCaching = true;
+        // Hashed file names: each build gets new URLs, so a browser (or the Pages CDN) never pairs new code with a stale
+        // cached .data file. That mismatch crashed start-up with "memory access out of bounds".
+        PlayerSettings.WebGL.nameFilesAsHashes = true;
+        if (Directory.Exists(outDir + "/Build")) Directory.Delete(outDir + "/Build", true);   // drop old hashed files
         PlayerSettings.runInBackground = true;
         PlayerSettings.SplashScreen.show = false;            // no Unity splash on start-up
         PlayerSettings.SplashScreen.showUnityLogo = false;

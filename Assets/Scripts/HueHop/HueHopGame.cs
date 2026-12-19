@@ -15,7 +15,7 @@ public class HueHopGame : MonoBehaviour
 
     class Ring { public float r, rot, speed; public Transform pivot; public int[] ci; public Mesh halo, core; }
     class Obstacle { public bool bar; public float y, off, speed; public Transform root; public Ring[] rings; public List<Transform> segs = new List<Transform>(); }
-    class Pickup { public bool star, done; public float y; public GameObject go; }
+    class Pickup { public bool star, done; public float y; public int col; public GameObject go; }
     class Spark { public SpriteRenderer sr; public Vector2 v; public float life, max; }
     class Shard { public Transform t; public Vector2 v; public float spin, life; public Mesh mesh; }
     class PulseFx { public Transform t; public SpriteRenderer sr; public float life, max, size; }
@@ -31,7 +31,7 @@ public class HueHopGame : MonoBehaviour
     Vector2[] starBase;
     Spark[] sparks;
     float ballY, vy, camY, nextY;
-    int color, score, best, combo, sinceSwap;
+    int color, score, best, combo, sinceSwap, planColor, prevAlt = -1;
     bool newBest, hopped;
     float deadT, hitStop, shake, fadeA, hintT;
     Vector2 shakeOff;
@@ -87,7 +87,7 @@ public class HueHopGame : MonoBehaviour
         foreach (var s in sparks) s.sr.enabled = false;
 
         ballY = -2.2f; vy = 0; camY = 0; nextY = 2.6f;
-        color = 0; score = 0; combo = 0; newBest = false; sinceSwap = 2;
+        color = 0; planColor = 0; prevAlt = -1; score = 0; combo = 0; newBest = false; sinceSwap = 2;
         deadT = 0; hitStop = 0; shake = 0; fadeA = 1;
 
         var b = new GameObject("Ball");
@@ -97,8 +97,9 @@ public class HueHopGame : MonoBehaviour
         ballSr = G.SpriteObj("ball", G.Circle(), Vector2.zero, Vector2.one * BR * 2, Color.white, ballRoot, 10);
         trail = b.AddComponent<TrailRenderer>();
         trail.sharedMaterial = G.LineMat();
-        trail.time = .16f; trail.startWidth = BR * 1.3f; trail.endWidth = 0f;
-        trail.numCornerVertices = 3; trail.numCapVertices = 2; trail.minVertexDistance = .02f; trail.sortingOrder = 8;
+        // Trail as wide as the ball with a round cap, so it reads as the ball streaking, not a thin line on it.
+        trail.time = .14f; trail.startWidth = BR * 1.9f; trail.endWidth = BR * .4f;
+        trail.numCornerVertices = 6; trail.numCapVertices = 8; trail.minVertexDistance = .02f; trail.sortingOrder = 8;
         SetBallColour();
 
         state = play ? State.Play : State.Ready;
@@ -130,6 +131,21 @@ public class HueHopGame : MonoBehaviour
         float spd = 1 + Mathf.Min(score, 40) * .02f;            // everything turns faster as the score climbs
         float dir = Random.value < .5f ? 1f : -1f;
 
+        // Swap orbs sit in the gap below each obstacle. Decide it first: the ball reaches the orb before the obstacle,
+        // so the obstacle is built for the colour the ball will have when it gets there (planColor).
+        sinceSwap++;
+        if (sinceSwap >= 2 || Random.value < .5f)
+        {
+            // The new colour is the second colour of the ring just passed (prevAlt). The ball can fall back
+            // into that ring after the swap, so it must hold the new colour too. With no ring behind (start,
+            // or a bar, which shows all four colours) any other colour will do.
+            int nc = prevAlt;
+            if (nc < 0 || nc == planColor) do nc = Random.Range(0, 4); while (nc == planColor);
+            planColor = nc;
+            AddPickup(false, nextY - 1.6f, nc);
+            sinceSwap = 0;
+        }
+
         var o = new Obstacle { bar = kind == 2, y = nextY };
         o.root = new GameObject(o.bar ? "Bar" : "Ring").transform;
         o.root.SetParent(world, false);
@@ -150,12 +166,17 @@ public class HueHopGame : MonoBehaviour
                 o.segs.Add(s.transform);
             }
             spacing = 3.2f;
+            prevAlt = -1;   // bars show all four colours, so falling back onto one is always survivable
             AddPickup(true, nextY + .65f);
         }
         else
         {
             int n = kind == 1 ? 2 : 1;
             o.rings = new Ring[n];
+            // Every ring of this obstacle uses the same two colours: the ball's colour on arrival (planColor)
+            // and one other, which the next swap orb will hand out.
+            int c0 = planColor, c1 = (c0 + Random.Range(1, 4)) % 4;
+            prevAlt = c1;
             for (int i = 0; i < n; i++)
             {
                 var R = new Ring();
@@ -164,7 +185,6 @@ public class HueHopGame : MonoBehaviour
                 R.rot = Random.value * 360f;
                 // Two colours alternate around the ring (c0 c1 c0 c1). The ball crosses the ring at top and
                 // bottom, which are always two quarters apart, so the same colour is always on both crossings.
-                int c0 = Random.Range(0, 4), c1 = (c0 + Random.Range(1, 4)) % 4;
                 R.ci = new[] { c0, c1, c0, c1 };
                 var cols = new Color[4];
                 for (int q = 0; q < 4; q++) cols[q] = COLORS[R.ci[q]];
@@ -181,18 +201,11 @@ public class HueHopGame : MonoBehaviour
             AddPickup(true, nextY);
         }
 
-        // Swap orbs sit in the gap below each obstacle; forced every second obstacle so colour is always reachable.
-        sinceSwap++;
-        if (sinceSwap >= 2 || Random.value < .5f)
-        {
-            AddPickup(false, nextY - 1.6f);
-            sinceSwap = 0;
-        }
         obstacles.Add(o);
         nextY += spacing;
     }
 
-    void AddPickup(bool star, float y)
+    void AddPickup(bool star, float y, int col = 0)
     {
         var go = new GameObject(star ? "Star" : "Swap");
         go.transform.SetParent(world, false);
@@ -209,7 +222,7 @@ public class HueHopGame : MonoBehaviour
             for (int i = 0; i < 4; i++)
                 G.SpriteObj("q", G.Circle(), new Vector2(i % 2 == 0 ? -.06f : .06f, i < 2 ? .06f : -.06f), Vector2.one * .13f, COLORS[i], go.transform, 7);
         }
-        pickups.Add(new Pickup { star = star, y = y, go = go });
+        pickups.Add(new Pickup { star = star, y = y, col = col, go = go });
     }
 
     static int BarColour(Obstacle o)
@@ -223,6 +236,7 @@ public class HueHopGame : MonoBehaviour
     {
         vy = HOP;
         hopped = true;
+        trail.Clear();   // the ball reverses direction on a hop: restart the trail so it never folds back over the ball
         audio.Hop(color);
         Burst(ballY, COLORS[color], 5, 1.5f);
     }
@@ -481,10 +495,10 @@ public class HueHopGame : MonoBehaviour
         }
         else
         {
-            int c;
-            do c = Random.Range(0, 4); while (c == color);
+            int c = p.col;        // planned at spawn time, so the next obstacle always has this colour
             color = c;
             SetBallColour();
+            trail.Clear();   // fresh trail in the new colour
             audio.Swap();
             Burst(p.y, COLORS[c], 16, 3.5f);
             Pulse(p.y, COLORS[c], 2f);
